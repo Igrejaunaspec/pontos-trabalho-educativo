@@ -725,6 +725,85 @@ function linhaExportAluno(s){
     'Horas (saldo do mês)': horasExportTexto(s)
   };
 }
+/* Relatório dos últimos 3 meses (mês atual + 2 anteriores) — horas de
+   todos os alunos. Aba "Resumo": uma linha por aluno com as horas de cada
+   mês, total, meta (carga semanal proporcional aos dias) e saldo. Aba
+   "Por dia": cada dia trabalhado com entrada/saída e horas, marcando os
+   dias com batida incompleta (que não somam horas). */
+function exportarRelatorio3Meses(){
+  if(typeof XLSX === 'undefined'){
+    toast('Não foi possível carregar a biblioteca de exportação. Verifique sua conexão e tente novamente.', 'err');
+    return;
+  }
+  var NOMES_MES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+  var hoje = new Date();
+  var amanha = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate()+1);
+  var meses = [];
+  for(var k=2;k>=0;k--){
+    var ini = new Date(hoje.getFullYear(), hoje.getMonth()-k, 1);
+    var fimMes = new Date(hoje.getFullYear(), hoje.getMonth()-k+1, 1);
+    var fim = fimMes > amanha ? amanha : fimMes;
+    meses.push({ini: ini, fim: fim, nome: NOMES_MES[ini.getMonth()]+'/'+ini.getFullYear(), dias: Math.round((fim-ini)/86400000)});
+  }
+  var inicioGeral = meses[0].ini, fimGeral = meses[2].fim;
+  var diasGeral = Math.round((fimGeral-inicioGeral)/86400000);
+  function horasDec(mins){ return Math.round((mins/60)*100)/100; }
+
+  var alunos = STATE.students.slice().sort(function(a,b){ return a.nome.localeCompare(b.nome,'pt-BR'); });
+  var resumo = [], porDia = [];
+  alunos.forEach(function(s){
+    var linha = {'Nome': s.nome, 'RA': s.ra || '', 'Setor': s.setorNome || setorNome(s.setor), 'Bolsa': s.bolsa || '', 'Situação': s.ativo ? 'Ativo' : 'Inativo', 'Carga (h/sem)': (s.horasSemana===null||s.horasSemana===undefined) ? '' : s.horasSemana};
+    var totalMin = 0, diasTrab = 0, diasIncompletos = 0;
+    meses.forEach(function(m){
+      var minsMes = 0;
+      for(var d = new Date(m.ini); d < m.fim; d.setDate(d.getDate()+1)){
+        var regs = registrosDoAlunoNoDia(s.id, d);
+        if(!regs.length) continue;
+        var mins = minutosNoDia(s.id, d);
+        var entradas = regs.filter(function(r){return r.tipo==='entrada';}).length;
+        var saidas = regs.filter(function(r){return r.tipo==='saida';}).length;
+        var incompleto = entradas !== saidas;
+        if(incompleto) diasIncompletos++;
+        if(mins > 0) diasTrab++;
+        minsMes += mins;
+        porDia.push({'Nome': s.nome, 'RA': s.ra || '', 'Setor': linha['Setor'], 'Data': pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+'/'+d.getFullYear(),
+          'Batidas': regs.map(function(r){ return (r.tipo==='entrada'?'E ':'S ')+fmtTime(r.ts); }).join('  '),
+          'Horas': horasDec(mins), 'Horas (texto)': fmtHoras(mins), 'Observação': incompleto ? 'Batida incompleta (falta entrada ou saída) — não soma' : ''});
+      }
+      linha[m.nome+' (h)'] = horasDec(minsMes);
+      totalMin += minsMes;
+    });
+    linha['Total 3 meses (h)'] = horasDec(totalMin);
+    if(linha['Carga (h/sem)'] === ''){ linha['Meta no período (h)'] = ''; linha['Saldo (h)'] = ''; }
+    else {
+      var metaMin = s.horasSemana*60*(diasGeral/7);
+      linha['Meta no período (h)'] = horasDec(metaMin);
+      linha['Saldo (h)'] = horasDec(totalMin - metaMin);
+    }
+    linha['Dias trabalhados'] = diasTrab;
+    linha['Dias com batida incompleta'] = diasIncompletos;
+    resumo.push(linha);
+  });
+
+  var wb = XLSX.utils.book_new();
+  var wsR = XLSX.utils.json_to_sheet(resumo);
+  wsR['!cols'] = [{wch:30},{wch:12},{wch:18},{wch:8},{wch:9},{wch:12},{wch:16},{wch:16},{wch:16},{wch:16},{wch:18},{wch:12},{wch:15},{wch:24}];
+  XLSX.utils.book_append_sheet(wb, wsR, 'Resumo');
+  var wsD = XLSX.utils.json_to_sheet(porDia.length ? porDia : [{'Nome':'Nenhum registro no período'}]);
+  wsD['!cols'] = [{wch:30},{wch:12},{wch:18},{wch:12},{wch:40},{wch:8},{wch:12},{wch:46}];
+  XLSX.utils.book_append_sheet(wb, wsD, 'Por dia');
+
+  var filename = 'relatorio-horas-3-meses-' + todayKey() + '.xlsx';
+  try{
+    XLSX.writeFile(wb, filename);
+    logAtividade('Baixou o relatório de horas dos últimos 3 meses ('+filename+').');
+    toast('Relatório gerado: '+filename);
+    persist();
+  }catch(err){
+    console.error(err);
+    toast('Não foi possível gerar o relatório.', 'err');
+  }
+}
 function exportarExcel(){
   if(typeof XLSX === 'undefined'){
     toast('Não foi possível carregar a biblioteca de exportação. Verifique sua conexão e tente novamente.', 'err');
@@ -1754,6 +1833,10 @@ function viewConfig(){
         '<li><b>Horas</b> — saldo da semana atual: horas feitas a mais (ex.: "+2h") ou horas negativas, faltando cumprir (ex.: "-3h").</li>' +
       '</ul>' +
       '<button class="btn btn-primary" data-action="exportar-excel">⇩ Baixar Excel (.xlsx)</button>' +
+      '<hr style="margin:22px 0;border:0;border-top:1px solid var(--line,#e5e5e5);">' +
+      '<h3 style="margin:0 0 6px;font-size:15px;">Relatório dos últimos 3 meses</h3>' +
+      '<p class="view-sub" style="margin-bottom:12px;">Horas de cada aluno mês a mês, total, meta e saldo, mais uma aba com cada dia trabalhado.</p>' +
+      '<button class="btn btn-primary" data-action="relatorio-3-meses">⇩ Baixar relatório de 3 meses</button>' +
       '</div></div>'
       : '')
   );
@@ -2007,6 +2090,9 @@ function bindEvents(){
   });
   $all('[data-action="exportar-excel"]').forEach(function(btn){
     btn.addEventListener('click', function(){ exportarExcel(); });
+  });
+  $all('[data-action="relatorio-3-meses"]').forEach(function(btn){
+    btn.addEventListener('click', function(){ exportarRelatorio3Meses(); });
   });
   $all('[data-action="corrigir-duplicados"]').forEach(function(btn){
     btn.addEventListener('click', function(){ corrigirCadastrosDuplicados(); });
