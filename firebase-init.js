@@ -653,6 +653,23 @@ window.__pontosRejeitarCadastro = function(uidCadastro){
    (persist()/__pontosSaveState).
    Devolve {paresCorrigidos, registrosMigrados, loginsVinculados}.
    ============================================================ */
+/* Cópia completa de tudo (para levar os dados para o app da igreja /
+   guardar de segurança). Só lê — não muda nada. Cada coleção é lida
+   separada: se alguma não puder ser lida, vai vazia com o erro anotado. */
+window.__pontosBackupCompleto = function(){
+  var colecoes = ['students','registros','pedidos','alunoAuth','alunoRA','alunoClaimed','cadastrosPendentes'];
+  var saida = {geradoEm: new Date().toISOString(), por: (auth.currentUser && auth.currentUser.email) || null, erros: {}};
+  return getDoc(STATE_DOC).then(function(snap){
+    saida.state = snap.exists() ? snap.data() : null;
+  }).catch(function(err){ saida.erros.state = String(err && err.message || err); })
+  .then(function(){
+    return Promise.all(colecoes.map(function(nome){
+      return getDocs(collection(db, nome)).then(function(snap){
+        saida[nome] = snap.docs.map(function(d){ return Object.assign({_docId: d.id}, d.data()); });
+      }).catch(function(err){ saida[nome] = []; saida.erros[nome] = String(err && err.message || err); });
+    }));
+  }).then(function(){ return saida; });
+};
 window.__pontosDetectarDuplicados = function(){
   return getDocs(collection(db, 'students')).then(function(snap){
     var todos = [];

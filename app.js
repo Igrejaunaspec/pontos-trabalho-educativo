@@ -730,6 +730,22 @@ function linhaExportAluno(s){
    mês, total, meta (carga semanal proporcional aos dias) e saldo. Aba
    "Por dia": cada dia trabalhado com entrada/saída e horas, marcando os
    dias com batida incompleta (que não somam horas). */
+function baixarCopiaCompleta(){
+  if(typeof window.__pontosBackupCompleto !== 'function'){ toast('Ainda carregando. Tente de novo em alguns segundos.', 'err'); return; }
+  toast('Gerando a cópia completa…');
+  window.__pontosBackupCompleto().then(function(dados){
+    var blob = new Blob([JSON.stringify(dados)], {type: 'application/json'});
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'pontos-copia-completa-' + todayKey() + '.json';
+    document.body.appendChild(a); a.click();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    var n = (dados.registros||[]).length;
+    toast('Cópia gerada ('+n+' batidas de ponto).');
+    logAtividade('Baixou a cópia completa dos dados.');
+    persist();
+  }).catch(function(err){ console.error(err); toast('Não foi possível gerar a cópia.', 'err'); });
+}
 function exportarRelatorio3Meses(){
   if(typeof XLSX === 'undefined'){
     toast('Não foi possível carregar a biblioteca de exportação. Verifique sua conexão e tente novamente.', 'err');
@@ -1837,6 +1853,10 @@ function viewConfig(){
       '<h3 style="margin:0 0 6px;font-size:15px;">Relatório dos últimos 3 meses</h3>' +
       '<p class="view-sub" style="margin-bottom:12px;">Horas de cada aluno mês a mês, total, meta e saldo, mais uma aba com cada dia trabalhado.</p>' +
       '<button class="btn btn-primary" data-action="relatorio-3-meses">⇩ Baixar relatório de 3 meses</button>' +
+      '<hr style="margin:22px 0;border:0;border-top:1px solid var(--line,#e5e5e5);">' +
+      '<h3 style="margin:0 0 6px;font-size:15px;">Cópia completa dos dados</h3>' +
+      '<p class="view-sub" style="margin-bottom:12px;">Baixa tudo (alunos, batidas, pedidos e logins) num arquivo, para levar ao app da igreja ou guardar de segurança. Não muda nada no sistema.</p>' +
+      '<button class="btn" data-action="copia-completa">⇩ Baixar cópia completa</button>' +
       '</div></div>'
       : '')
   );
@@ -2090,6 +2110,9 @@ function bindEvents(){
   });
   $all('[data-action="exportar-excel"]').forEach(function(btn){
     btn.addEventListener('click', function(){ exportarExcel(); });
+  });
+  $all('[data-action="copia-completa"]').forEach(function(btn){
+    btn.addEventListener('click', function(){ baixarCopiaCompleta(); });
   });
   $all('[data-action="relatorio-3-meses"]').forEach(function(btn){
     btn.addEventListener('click', function(){ exportarRelatorio3Meses(); });
